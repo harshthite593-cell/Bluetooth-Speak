@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import Constants from "expo-constants";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 const AUTH_TOKEN_KEY = "typetalk_auth_token";
@@ -10,9 +11,28 @@ const PROFILE_SEEN_KEY = "typetalk_profile_seen";
 
 // Build the API base URL. EXPO_PUBLIC_DOMAIN is injected by the dev script.
 const domain = process.env["EXPO_PUBLIC_DOMAIN"];
-const API_BASE = domain
-  ? `https://${domain}/api`
-  : (process.env["EXPO_PUBLIC_API_BASE_URL"] ?? "http://localhost:8080/api");
+const configuredApi = process.env["EXPO_PUBLIC_API_BASE_URL"];
+// On a physical device localhost points at the device, not the development
+// machine. Expo exposes the packager host so local development can reach the API.
+const expoHost = Constants.expoConfig?.hostUri?.split(":")[0];
+const API_BASE = (domain ? `https://${domain}/api` : configuredApi)
+  ?? (expoHost ? `http://${expoHost}:8080/api` : "http://localhost:8080/api");
+
+async function request(path: string, options: RequestInit = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    return await fetch(`${API_BASE}${path}`, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function readResponse(response: Response): Promise<Record<string, any>> {
+  const text = await response.text();
+  try { return text ? JSON.parse(text) : {}; }
+  catch { return { error: `Server returned an invalid response (${response.status})` }; }
+}
 
 export { API_BASE };
 
@@ -91,12 +111,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (email: string, password: string): Promise<string | null> => {
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await request(`/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = await res.json() as { token?: string; user?: AuthUser; profile?: UserProfile; error?: string };
+      const data = await readResponse(res) as { token?: string; user?: AuthUser; profile?: UserProfile; error?: string };
       if (!res.ok) return data.error ?? "Login failed";
       const profile: UserProfile | null = data.profile ?? null;
       if (profile) await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
@@ -110,12 +130,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const register = useCallback(async (name: string, email: string, password: string): Promise<string | null> => {
     try {
-      const res = await fetch(`${API_BASE}/auth/register`, {
+      const res = await request(`/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, password }),
       });
-      const data = await res.json() as { token?: string; user?: AuthUser; error?: string };
+      const data = await readResponse(res) as { token?: string; user?: AuthUser; error?: string };
       if (!res.ok) return data.error ?? "Registration failed";
       await persistAuth(data.token!, data.user!);
       return null;
@@ -142,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const tokenRaw = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
     if (tokenRaw) {
       try {
-        await fetch(`${API_BASE}/auth/profile`, {
+        await request(`/auth/profile`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json", "Authorization": `Bearer ${tokenRaw}` },
           body: JSON.stringify(profile),

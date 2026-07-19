@@ -26,7 +26,10 @@ router.post("/auth/register", async (req, res) => {
 
     const token = jwt.sign({ userId: user.id, email: user.email, name: user.name }, JWT_SECRET, { expiresIn: "30d" });
     res.json({ token, user: { id: user.id, name: user.name, email: user.email } });
-  } catch { res.status(500).json({ error: "Server error" }); }
+  } catch (error) {
+    console.error("Registration failed:", error);
+    res.status(500).json({ error: "Unable to create account. Please try again." });
+  }
 });
 
 router.post("/auth/login", async (req, res) => {
@@ -45,7 +48,10 @@ router.post("/auth/login", async (req, res) => {
       ? { name: user.name, age: user.age, gender: user.gender, birthDate: user.birthDate, bio: user.bio ?? undefined }
       : null;
     res.json({ token, user: { id: user.id, name: user.name, email: user.email }, profile });
-  } catch { res.status(500).json({ error: "Server error" }); }
+  } catch (error) {
+    console.error("Login failed:", error);
+    res.status(500).json({ error: "Unable to sign in right now. Please try again." });
+  }
 });
 
 router.get("/auth/me", (req, res) => {
